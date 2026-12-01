@@ -89,6 +89,26 @@ KNOWN_CODE_DELTAS = {
 # are covered by tests/test_firebase_to_cioos.py. They are gone from here rather
 # than listed as expected - that is the point of the exercise.
 
+# Records whose committed `default` keywords contain duplicates that the CKAN
+# sanitiser now removes. A code delta rather than drift, but it only touches
+# these eight records, so it is listed per record rather than allowed globally.
+#
+# Only visible because the yaml comparison passes report_repetition - without
+# it DeepDiff compares lists as sets and never reports a count change.
+DEFAULT_KEYWORD_DEDUP = {
+    "hakai_rpas__drone__operations__58290",
+    "imagery_and_elevation_models_f_06ddf",
+    "imagery_and_elevation_models_m_be166",
+    "killer_whale_foraging_drone_ob_1815b",
+    "lidar_dataset___calvert_island_244b5",
+    "snow_depth_measurements_from_r_3dc0d",
+    "time_lapse_camera_imagery_of_c_82a3f",
+    "wind_fetch___bc_central_coast__26a09",
+}
+DEFAULT_KEYWORD_DEDUP_PATH = (
+    "repetition_change|root['identification']['keywords']['default']['en'][*]"
+)
+
 # Records edited in firebase after their files were written, so the export no
 # longer describes what is on disk - revision timestamps bumped, orcids
 # corrected, resources added, one abstract rewritten. Data drift, not conversion
@@ -331,10 +351,15 @@ def test_firebase_record_reproduces_committed_yaml(stem, record):
     committed = yaml.safe_load((HAKAI_DIR / f"{stem}.yaml").read_text(encoding="utf-8"))
     regenerated = yaml.safe_load(_convert(_to_cioos(record), "yaml"))
 
-    # verbose_level is left at its default on purpose: at 0 DeepDiff drops
-    # values_changed entirely, which hides every edited field and makes this
-    # assertion look far stronger than it is.
-    diff = DeepDiff(committed, regenerated, ignore_order=True)
+    # Two DeepDiff settings here are load-bearing, both found the hard way:
+    #   verbose_level is left at its default - at 0 it drops values_changed
+    #     entirely, hiding every edited field.
+    #   report_repetition is on - ignore_order alone compares lists as sets, so
+    #     ["x", "y"] and ["x", "x", "x", "y"] come back identical. That hid
+    #     duplicated taxa keywords in 29 records.
+    diff = DeepDiff(
+        committed, regenerated, ignore_order=True, report_repetition=True
+    )
     unexplained = {
         path
         for kind, items in diff.items()
@@ -345,9 +370,11 @@ def test_firebase_record_reproduces_committed_yaml(stem, record):
         if path not in KNOWN_CODE_DELTAS
     }
 
-    expected = KNOWN_DRIFTED.get(stem, set())
+    expected = set(KNOWN_DRIFTED.get(stem, set()))
+    if stem in DEFAULT_KEYWORD_DEDUP:
+        expected.add(DEFAULT_KEYWORD_DEDUP_PATH)
     assert unexplained == expected, (
-        f"{stem}: firebase differences are not what KNOWN_DRIFTED records.\n"
+        f"{stem}: firebase differences are not what this module records.\n"
         f"  unexpected: {sorted(unexplained - expected)}\n"
         f"  no longer present (drop from the list): {sorted(expected - unexplained)}"
     )
@@ -361,7 +388,9 @@ def test_committed_yaml_reproduces_committed_cff(stem):
     source.convert_to_cioos_schema()
     regenerated = yaml.safe_load(source.convert_to("cff"))
 
-    diff = DeepDiff(committed, regenerated, ignore_order=True)
+    diff = DeepDiff(
+        committed, regenerated, ignore_order=True, report_repetition=True
+    )
     allowed = {"values_changed|root['type']"} if stem in KNOWN_CFF_TYPE_CHANGED else set()
     actual = {
         f"{kind}|" + re.sub(r"\[\d+\]", "[*]", p)

@@ -235,26 +235,24 @@ def normalize_topic_categories(record):
 
 
 def format_taxa(taxa):
-    taxaKeywords = []
+    """Flatten taxa into keywords, kingdom first, without repeats.
+
+    Each taxon contributes its whole lineage, so taxa that share ancestors used
+    to emit them once apiece - a record with three barnacle species repeated
+    Animalia, Arthropoda, Maxillopoda and Sessilia three times each, 42 keywords
+    where 34 were distinct. De-duplicated on first appearance, which keeps the
+    kingdom-to-species ordering rather than reshuffling it the way a set would.
+    """
+    taxa_keywords = []
     if isinstance(taxa, str):
         taxa = [taxa]
     for t in taxa:
-        taxaKeywords = taxaKeywords + ",".join(
-            filter(
-                None,
-                (
-                    t.get("kingdom"),
-                    t.get("phylum"),
-                    t.get("class"),
-                    t.get("order"),
-                    t.get("family"),
-                    t.get("genus"),
-                    t.get("species"),
-                ),
-            )
-        ).split(",")
+        for rank in ("kingdom", "phylum", "class", "order", "family", "genus", "species"):
+            value = t.get(rank)
+            if value and value not in taxa_keywords:
+                taxa_keywords.append(value)
 
-    return taxaKeywords
+    return taxa_keywords
 
 
 def _build_spatial(record, polygon):

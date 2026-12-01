@@ -12,6 +12,7 @@ from hakai_metadata_conversion.firebase_to_cioos import (
     UnknownVocabularyError,
     _resolve_licence,
     _sanitize_keyword_list,
+    format_taxa,
     licenses,
     record_json_to_yaml,
 )
@@ -77,6 +78,57 @@ class TestKeywordSanitizing:
 
     def test_non_strings_are_dropped(self):
         assert _sanitize_keyword_list(["ok", None, 3, {"a": 1}]) == ["ok"]
+
+
+class TestTaxaKeywords:
+    """Lineages are flattened kingdom-first, and shared ancestors appear once."""
+
+    BARNACLES = [
+        {"kingdom": "Animalia", "phylum": "Arthropoda", "class": "Maxillopoda",
+         "order": "Sessilia", "family": "Balanidae", "genus": "Balanus",
+         "species": "Balanus glandula"},
+        {"kingdom": "Animalia", "phylum": "Arthropoda", "class": "Maxillopoda",
+         "order": "Sessilia", "family": "Chthamalidae", "genus": "Chthamalus",
+         "species": "Chthamalus dalli"},
+    ]
+
+    def test_shared_ancestors_are_not_repeated(self):
+        """Two barnacles share four ranks; those must not appear twice.
+
+        They did: a three-taxon record emitted 42 keywords where 34 were
+        distinct, and the repeats reached the ERDDAP and ISO XML keyword lists.
+        """
+        keywords = format_taxa(self.BARNACLES)
+        assert keywords == [
+            "Animalia", "Arthropoda", "Maxillopoda", "Sessilia",
+            "Balanidae", "Balanus", "Balanus glandula",
+            "Chthamalidae", "Chthamalus", "Chthamalus dalli",
+        ]
+        assert len(keywords) == len(set(keywords))
+
+    def test_rank_order_is_preserved(self):
+        """Kingdom to species, not alphabetical - de-duplicating via a set
+        would have reshuffled this."""
+        assert format_taxa([self.BARNACLES[0]]) == [
+            "Animalia", "Arthropoda", "Maxillopoda", "Sessilia",
+            "Balanidae", "Balanus", "Balanus glandula",
+        ]
+
+    def test_missing_ranks_are_skipped(self):
+        assert format_taxa([{"kingdom": "Animalia", "genus": "", "species": None}]) == [
+            "Animalia"
+        ]
+
+    def test_empty_input(self):
+        assert format_taxa([]) == []
+
+    def test_a_taxon_wholly_contained_in_another_adds_nothing(self):
+        assert format_taxa(
+            [self.BARNACLES[0], {"kingdom": "Animalia", "phylum": "Arthropoda"}]
+        ) == [
+            "Animalia", "Arthropoda", "Maxillopoda", "Sessilia",
+            "Balanidae", "Balanus", "Balanus glandula",
+        ]
 
 
 class TestLicenceResolution:
